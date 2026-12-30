@@ -41,9 +41,6 @@ export default function Navbar({
               <span className="text-xl font-black tracking-tight text-slate-900 group-hover:text-blue-600 transition-colors">
                 Review<span className="text-blue-600">Guard</span>
               </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
-                PRO
-              </span>
             </div>
             <p className="text-[11px] text-slate-500 hidden sm:block font-medium">
               Real E-Commerce Review & Fake Detector for Amazon & Flipkart
