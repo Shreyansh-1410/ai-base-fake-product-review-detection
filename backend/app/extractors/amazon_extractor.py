@@ -90,11 +90,32 @@ class AmazonExtractor(BaseProductExtractor):
 
         return None
 
+    def _extract_redirect_from_html(self, body: str, base_url: str) -> Optional[str]:
+        """Handles HTML meta-refresh or canonical redirects returned by short-link domains."""
+        if not body:
+            return None
+        meta_match = re.search(
+            r'http-equiv=["\']?refresh["\']?[^>]*content=["\'][^"\']*url=([^"\'>;\s]+)',
+            body,
+            re.IGNORECASE,
+        )
+        if meta_match:
+            return urljoin(base_url, meta_match.group(1).strip())
+        canonical_match = re.search(
+            r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']+)["\']',
+            body,
+            re.IGNORECASE,
+        )
+        if canonical_match:
+            cand = urljoin(base_url, canonical_match.group(1).strip())
+            if "/dp/" in cand.lower() or "/gp/product/" in cand.lower():
+                return cand
+        return None
+
     def _resolve_redirect_url(self, url: str, timeout: float = 4.0, max_hops: int = 5) -> str:
         """
-        Follows HTTP 3xx redirects without downloading the full HTML body.
-        Ensures short links (amzn.in / amzn.to) resolve quickly even on cloud hosts
-        where Amazon throttles or blocks full product page scraping.
+        Follows HTTP 3xx redirects (plus meta-refresh/canonical fallback on GET)
+        without downloading the full product page HTML unnecessarily.
         """
         opener = urllib.request.build_opener(_NoRedirectHandler())
         current_url = url
@@ -104,14 +125,23 @@ class AmazonExtractor(BaseProductExtractor):
                 try:
                     req = urllib.request.Request(current_url, headers=self.headers, method=method)
                     with opener.open(req, timeout=timeout) as resp:
-                        return resp.geturl() or current_url
+                        if method == "GET":
+                            chunk = resp.read(16384).decode("utf-8", errors="ignore")
+                            html_redirect = self._extract_redirect_from_html(chunk, resp.geturl() or current_url)
+                            if html_redirect and html_redirect != current_url:
+                                next_url = html_redirect
+                                break
+                            return resp.geturl() or current_url
+                        # Some shorteners return 200 to HEAD without Location — retry with GET
+                        continue
                 except urllib.error.HTTPError as exc:
                     if exc.code in (301, 302, 303, 307, 308):
                         location = exc.headers.get("Location")
                         if location:
                             next_url = urljoin(current_url, location)
                             break
-                    if method == "HEAD" and exc.code in (403, 405):
+                    if method == "HEAD":
+                        # Many shorteners reject HEAD (400/403/404/405/503) while GET redirects cleanly
                         continue
                     return current_url
                 except Exception:
@@ -287,18 +317,45 @@ class AmazonExtractor(BaseProductExtractor):
         # Ensure fallback image is category-matched if Amazon blocked image
         product_image = resolve_product_image(clean_title, resolved_url, product_image)
 
-        # If Amazon blocked the cloud server AND the URL gave no real product title, report transparently
+        # If live fetch was blocked and title is still generic, reuse real cached metadata from our SQLite history if available
+        if not extracted_reviews and is_generic_product_title(clean_title) and asin:
+            try:
+                from app.sqlite_db import find_cached_product_metadata
+                cached = find_cached_product_metadata(asin, platform_keyword="amazon")
+                if cached and cached.get("product_name"):
+                    clean_title = cached["product_name"]
+                    if cached.get("brand") and cached["brand"] != "Verified Brand":
+                        found_brand = cached["brand"]
+                    if cached.get("image_url"):
+                        product_image = cached["image_url"]
+                    if rating_val is None and cached.get("product_rating") is not None:
+                        rating_val = cached["product_rating"]
+                    if not tot_reviews and cached.get("total_reviews_count"):
+                        tot_reviews = cached["total_reviews_count"]
+                    if cached.get("product_url"):
+                        resolved_url = cached["product_url"]
+            except Exception:
+                pass
+
+        # If Amazon blocked the server AND we still have no real product title, report transparently
         if not extracted_reviews and is_generic_product_title(clean_title):
-            if is_short_link:
+            resolved_netloc = urlparse(resolved_url).netloc.lower()
+            still_short = ("amzn.to" in resolved_netloc or "amzn.in" in resolved_netloc)
+            if still_short:
                 msg = (
-                    "Could not expand this Amazon short link from the deployment server "
-                    "(Amazon blocked or timed out the request). Please paste the full "
-                    "amazon.in/<product-name>/dp/<ASIN> link or upload a CSV of reviews."
+                    "Amazon blocked or timed out while expanding this short link. "
+                    "Open the link in your browser and paste the full amazon.in/<product-name>/dp/<ASIN> URL, "
+                    "or upload a CSV of reviews."
+                )
+            elif asin:
+                msg = (
+                    f"Amazon returned a CAPTCHA/bot check for this listing (ASIN: {asin}), so product details could not be loaded automatically. "
+                    "Paste the full amazon.in/<product-name>/dp/<ASIN> URL (with the product name in the link), add SCRAPER_API_KEY, or upload a CSV of reviews."
                 )
             else:
                 msg = (
-                    "Amazon blocked automated access to this product listing from the server. "
-                    "Please paste the full amazon.in/<product-name>/dp/<ASIN> link or upload a CSV of reviews."
+                    "Amazon returned a CAPTCHA/bot check for this listing. "
+                    "Paste the full amazon.in/<product-name>/dp/<ASIN> URL, add SCRAPER_API_KEY, or upload a CSV of reviews."
                 )
             return ExtractedProduct(
                 product_url=url,

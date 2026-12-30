@@ -186,7 +186,19 @@ export default function HomePage({ onStartAnalysis }) {
           {error && (
             <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-              <div className="flex-1 leading-relaxed">{error}</div>
+              <div className="flex-1 leading-relaxed space-y-2">
+                <p>{error}</p>
+                {inputMode === 'link' && /csv|captcha|short link|amazon/i.test(error) && (
+                  <button
+                    type="button"
+                    onClick={() => { setInputMode('csv'); setError(null); }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-red-200 text-red-700 hover:bg-red-100/60 font-semibold transition cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload CSV / Excel instead</span>
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setError(null)}

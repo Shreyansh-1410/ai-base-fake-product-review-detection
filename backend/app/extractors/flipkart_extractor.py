@@ -161,7 +161,7 @@ class FlipkartExtractor(BaseProductExtractor):
                         if location:
                             next_url = urljoin(current_url, location)
                             break
-                    if method == "HEAD" and exc.code in (403, 405):
+                    if method == "HEAD":
                         continue
                     return current_url
                 except Exception:

@@ -156,6 +156,45 @@ def get_analysis_record(analysis_id: str) -> Optional[Dict[str, Any]]:
         logger.warning("Error reading from SQLite: %s", e)
     return None
 
+def find_cached_product_metadata(product_id: str, platform_keyword: str = "amazon") -> Optional[Dict[str, Any]]:
+    """
+    Looks up previously fetched non-generic metadata for the same product identifier
+    (e.g., Amazon ASIN) in the local analysis_history table. Used only as a metadata
+    cache when a store temporarily returns a bot-check page for a previously scanned item.
+    """
+    if not product_id or len(product_id.strip()) < 6:
+        return None
+    pid = product_id.strip()
+    try:
+        from app.extractors.media_resolver import is_generic_product_title
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT product_name, product_url, brand, image_url, product_rating, total_reviews
+                FROM analysis_history
+                WHERE LOWER(platform) LIKE ? AND UPPER(product_url) LIKE ?
+                ORDER BY created_at DESC
+                LIMIT 10
+                """,
+                (f"%{platform_keyword.lower()}%", f"%{pid.upper()}%"),
+            )
+            for row in cursor.fetchall():
+                name = row["product_name"] or ""
+                if not is_generic_product_title(name):
+                    return {
+                        "product_name": name,
+                        "product_url": row["product_url"] or "",
+                        "brand": row["brand"] or "",
+                        "image_url": row["image_url"] or "",
+                        "product_rating": row["product_rating"],
+                        "total_reviews_count": row["total_reviews"] or 0,
+                    }
+    except Exception as e:
+        logger.debug("Cached metadata lookup skipped: %s", e)
+    return None
+
+
 def list_recent_analyses(limit: int = 30) -> List[Dict[str, Any]]:
     """Lists summary cards of recent analyses for the history page."""
     try:

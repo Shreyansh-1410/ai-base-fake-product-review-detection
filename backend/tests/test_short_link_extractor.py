@@ -129,6 +129,45 @@ class TestShortLinkAndBrandExtractor(unittest.TestCase):
         self.assertEqual(result.product_url, resolved)
         self.assertEqual(result.extraction_status, "success")
 
+    def test_resolve_redirect_falls_back_from_head_404_to_get(self):
+        import urllib.error
+        head_err = urllib.error.HTTPError("https://amzn.in/d/xyz", 404, "Not Found", {}, None)
+        get_redir = urllib.error.HTTPError(
+            "https://amzn.in/d/xyz",
+            302,
+            "Found",
+            {"Location": "https://www.amazon.in/Apple-iPhone-16/dp/B0DGJHBX5Y"},
+            None,
+        )
+        final_resp = MagicMock()
+        final_resp.__enter__.return_value = final_resp
+        final_resp.geturl.return_value = "https://www.amazon.in/Apple-iPhone-16/dp/B0DGJHBX5Y"
+        final_resp.read.return_value = b"<html></html>"
+
+        fake_opener = MagicMock()
+        fake_opener.open.side_effect = [head_err, get_redir, final_resp, final_resp]
+        with patch("urllib.request.build_opener", return_value=fake_opener):
+            out = self.amz_extractor._resolve_redirect_url("https://amzn.in/d/xyz", timeout=2.0)
+        self.assertEqual(out, "https://www.amazon.in/Apple-iPhone-16/dp/B0DGJHBX5Y")
+
+    def test_amazon_uses_cached_metadata_when_bot_blocked(self):
+        cached = {
+            "product_name": "Apple iPhone 16 128 GB",
+            "product_url": "https://www.amazon.in/dp/B0DGJHBX5Y",
+            "brand": "Apple",
+            "image_url": "https://example.com/iphone16.jpg",
+            "product_rating": 4.6,
+            "total_reviews_count": 120,
+        }
+        with patch.object(self.amz_extractor, "_resolve_redirect_url", return_value="https://www.amazon.in/dp/B0DGJHBX5Y"), \
+             patch("app.extractors.amazon_extractor.fetch_page_html", return_value=("Robot Check", "https://www.amazon.in/dp/B0DGJHBX5Y", False)), \
+             patch("app.sqlite_db.find_cached_product_metadata", return_value=cached):
+            result = self.amz_extractor.extract("https://amzn.in/d/somecode")
+        self.assertEqual(result.product_name, "Apple iPhone 16 128 GB")
+        self.assertEqual(result.brand, "Apple")
+        self.assertEqual(result.product_rating, 4.6)
+        self.assertEqual(result.extraction_status, "success")
+
 
 if __name__ == "__main__":
     unittest.main()
