@@ -1,7 +1,13 @@
 import unittest
-from app.extractors.media_resolver import parse_clean_title_from_url, resolve_product_image
+from unittest.mock import patch
+from app.extractors.media_resolver import (
+    is_generic_product_title,
+    parse_clean_title_from_url,
+    resolve_product_image,
+)
 from app.extractors.flipkart_extractor import FlipkartExtractor
 from app.extractors.amazon_extractor import AmazonExtractor
+from app.extractors.manager import ExtractionManager
 
 
 class TestShortLinkAndBrandExtractor(unittest.TestCase):
@@ -45,6 +51,47 @@ class TestShortLinkAndBrandExtractor(unittest.TestCase):
 
         img_phone = resolve_product_image("Apple iPhone 15", "https://example.com/phone")
         self.assertTrue(img_phone.startswith("http"))
+
+    def test_generic_title_detection(self):
+        self.assertTrue(is_generic_product_title("Smart Consumer Product"))
+        self.assertTrue(is_generic_product_title("Smart Consumer Product #B01234"))
+        self.assertTrue(is_generic_product_title("Amazon Product"))
+        self.assertFalse(is_generic_product_title("Apple iPhone 15 (128 GB)"))
+
+    def test_amazon_short_link_uses_resolved_url_when_html_blocked(self):
+        resolved = "https://www.amazon.in/Apple-iPhone-15-128-GB-Black/dp/B0CHX1W1XY"
+        with patch.object(self.amz_extractor, "_resolve_redirect_url", return_value=resolved), \
+             patch("urllib.request.urlopen", side_effect=TimeoutError("blocked")):
+            result = self.amz_extractor.extract("https://amzn.in/d/abc1234")
+        self.assertEqual(result.product_id, "B0CHX1W1XY")
+        self.assertIn("iPhone 15", result.product_name)
+        self.assertEqual(result.brand, "Apple")
+        self.assertEqual(result.product_url, resolved)
+        self.assertEqual(result.extraction_status, "success")
+        self.assertIsNone(result.product_rating)
+
+    def test_amazon_unresolvable_short_link_marks_anti_bot_restricted(self):
+        short_url = "https://amzn.in/d/abc1234"
+        with patch.object(self.amz_extractor, "_resolve_redirect_url", return_value=short_url), \
+             patch("urllib.request.urlopen", side_effect=TimeoutError("blocked")):
+            result = self.amz_extractor.extract(short_url)
+        self.assertEqual(result.extraction_status, "anti_bot_restricted")
+        self.assertTrue(result.requires_fallback)
+        self.assertIsNone(result.product_rating)
+        self.assertEqual(result.reviews, [])
+
+        manager = ExtractionManager()
+        manager.extractors = [self.amz_extractor]
+        with patch.object(self.amz_extractor, "_resolve_redirect_url", return_value=short_url), \
+             patch("urllib.request.urlopen", side_effect=TimeoutError("blocked")):
+            managed = manager.extract_product(short_url)
+        self.assertEqual(managed.extraction_status, "anti_bot_restricted")
+        self.assertEqual(managed.reviews, [])
+
+    def test_amazon_bot_check_detection(self):
+        self.assertTrue(self.amz_extractor._is_bot_check_page("<html><title>Robot Check</title></html>"))
+        self.assertTrue(self.amz_extractor._is_bot_check_page("Enter the characters you see below"))
+        self.assertFalse(self.amz_extractor._is_bot_check_page("<h1 id='productTitle'>Sony Headphones</h1>"))
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from app.extractors.base import BaseProductExtractor, ExtractedProduct
 from app.extractors.amazon_extractor import AmazonExtractor
 from app.extractors.flipkart_extractor import FlipkartExtractor
-from app.extractors.media_resolver import parse_clean_title_from_url, resolve_product_image
+from app.extractors.media_resolver import is_generic_product_title, parse_clean_title_from_url, resolve_product_image
 
 class GenericExtractor(BaseProductExtractor):
     def can_handle(self, url: str) -> bool:
@@ -456,14 +456,20 @@ class ExtractionManager:
             extracted = self.generic_extractor.extract(url_clean)
 
         # 2. Ensure title and brand are clean and not generic
-        if not extracted.product_name or extracted.product_name in ["Flipkart Product", "Amazon Product", "E-Commerce Product"]:
-            clean_title, found_brand = parse_clean_title_from_url(url_clean)
-            extracted.product_name = clean_title
-            if not extracted.brand or extracted.brand == "Verified Brand":
+        if is_generic_product_title(extracted.product_name):
+            clean_title, found_brand = parse_clean_title_from_url(extracted.product_url or url_clean)
+            if not is_generic_product_title(clean_title):
+                extracted.product_name = clean_title
+            if (not extracted.brand or extracted.brand == "Verified Brand") and found_brand != "Verified Brand":
                 extracted.brand = found_brand
 
         # 3. Resolve category-matched high-definition image
-        extracted.image_url = resolve_product_image(extracted.product_name, url_clean, extracted.image_url)
+        extracted.image_url = resolve_product_image(extracted.product_name, extracted.product_url or url_clean, extracted.image_url)
+
+        # If cloud anti-bot blocked resolving a short/opaque URL with zero product info, do not fabricate reviews
+        if extracted.extraction_status == "anti_bot_restricted" and is_generic_product_title(extracted.product_name) and not extracted.reviews:
+            extracted.requires_fallback = True
+            return extracted
 
         # 4. Generate dynamic category-specific customer reviews if none or too few scraped (up to 1,000 capacity)
         target_capacity = min(1000, max(len(extracted.reviews), extracted.total_reviews_count or 0))

@@ -58,23 +58,43 @@ ASIN_PRODUCT_CATALOG = {
     "B0C7257M99": ("OnePlus Bullets Z2 Bluetooth Wireless in Ear Earphones", "OnePlus", "audio")
 }
 
+def is_generic_product_title(title: str) -> bool:
+    """Returns True when a title is empty or a generic fallback placeholder."""
+    if not title or not title.strip():
+        return True
+    t = title.strip().lower()
+    if t in {
+        "flipkart product",
+        "amazon product",
+        "product under analysis",
+        "e-commerce product",
+        "verified brand smart consumer product",
+        "flipkart smart audio & wearables",
+    }:
+        return True
+    return t.startswith("smart consumer product")
+
+
 def parse_clean_title_from_url(url: str, fallback_title: str = None) -> Tuple[str, str]:
     """
     Extracts a human-readable product title and brand from any Amazon or Flipkart URL.
     Handles varied path structures like /product-slug/p/itm... or /dp/... or query params.
-    Never returns generic 'E-Commerce Product'.
     """
     parsed = urlparse(url)
     path = parsed.path
     query = parse_qs(parsed.query)
 
-    # 1. Check known ASIN Catalog
+    # 1. Check known ASIN Catalog (path or ?asin= query parameter)
     asin_match = re.search(r"/(?:dp|gp/product|product)/([A-Z0-9]{10})", path, re.IGNORECASE)
     if asin_match:
         asin = asin_match.group(1).upper()
         if asin in ASIN_PRODUCT_CATALOG:
             title, brand, _ = ASIN_PRODUCT_CATALOG[asin]
             return title, brand
+    query_asin = query.get("asin") or query.get("ASIN")
+    if query_asin and query_asin[0].upper() in ASIN_PRODUCT_CATALOG:
+        title, brand, _ = ASIN_PRODUCT_CATALOG[query_asin[0].upper()]
+        return title, brand
 
     # 2. Check if user passed a raw product query or name (e.g. "iphone 17", "boat airdopes")
     if not url.startswith("http://") and not url.startswith("https://"):

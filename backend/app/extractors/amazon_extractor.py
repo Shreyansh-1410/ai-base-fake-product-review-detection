@@ -2,11 +2,21 @@ import re
 import json
 import urllib.request
 import urllib.error
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 from typing import Dict, Any, List, Optional
 from bs4 import BeautifulSoup
 from app.extractors.base import BaseProductExtractor, ExtractedProduct
-from app.extractors.media_resolver import parse_clean_title_from_url, resolve_product_image
+from app.extractors.media_resolver import (
+    ASIN_PRODUCT_CATALOG,
+    is_generic_product_title,
+    parse_clean_title_from_url,
+    resolve_product_image,
+)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 class AmazonExtractor(BaseProductExtractor):
     def __init__(self):
@@ -79,28 +89,103 @@ class AmazonExtractor(BaseProductExtractor):
 
         return None
 
+    def _resolve_redirect_url(self, url: str, timeout: float = 4.0, max_hops: int = 5) -> str:
+        """
+        Follows HTTP 3xx redirects without downloading the full HTML body.
+        Ensures short links (amzn.in / amzn.to) resolve quickly even on cloud hosts
+        where Amazon throttles or blocks full product page scraping.
+        """
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        current_url = url
+        for _ in range(max_hops):
+            next_url = None
+            for method in ("HEAD", "GET"):
+                try:
+                    req = urllib.request.Request(current_url, headers=self.headers, method=method)
+                    with opener.open(req, timeout=timeout) as resp:
+                        return resp.geturl() or current_url
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (301, 302, 303, 307, 308):
+                        location = exc.headers.get("Location")
+                        if location:
+                            next_url = urljoin(current_url, location)
+                            break
+                    if method == "HEAD" and exc.code in (403, 405):
+                        continue
+                    return current_url
+                except Exception:
+                    if method == "HEAD":
+                        continue
+                    return current_url
+            if not next_url or next_url == current_url:
+                break
+            # Stop if Amazon tries to bounce to a sign-in or captcha endpoint
+            next_low = next_url.lower()
+            if "validatecaptcha" in next_low or "/ap/signin" in next_low:
+                break
+            current_url = next_url
+        return current_url
+
+    def _is_bot_check_page(self, html: str) -> bool:
+        if not html:
+            return True
+        sample = html[:40000].lower()
+        return any(marker in sample for marker in (
+            "robot check",
+            "validatecaptcha",
+            "enter the characters you see below",
+            "automated access to amazon data",
+        ))
+
     def extract(self, url: str) -> ExtractedProduct:
         resolved_url = url
-        asin = self.extract_asin(url)
-        clean_title, found_brand = parse_clean_title_from_url(url, fallback_title="Amazon Product")
-        product_image = None
-        rating_val = 4.3
-        extracted_reviews: List[Dict[str, Any]] = []
+        netloc = urlparse(url).netloc.lower()
+        is_short_link = ("amzn.to" in netloc or "amzn.in" in netloc)
 
-        # 1. Fetch live page with redirect resolution (essential for amzn.to / amzn.in short links!)
+        # 1. Resolve short links first via lightweight redirect-only request
+        if is_short_link:
+            resolved_url = self._resolve_redirect_url(url, timeout=4.0)
+
+        asin = self.extract_asin(resolved_url) or self.extract_asin(url)
+        clean_title, found_brand = parse_clean_title_from_url(resolved_url, fallback_title="Amazon Product")
+        if asin and asin in ASIN_PRODUCT_CATALOG and is_generic_product_title(clean_title):
+            clean_title, found_brand, _ = ASIN_PRODUCT_CATALOG[asin]
+
+        product_image = None
+        rating_val = None
+        tot_reviews = 0
+        extracted_reviews: List[Dict[str, Any]] = []
+        bot_blocked = False
+
+        # 2. Fetch live page HTML with enough timeout for cross-region cloud requests
         html = None
+        target_fetch_url = resolved_url if resolved_url != url else url
         try:
-            req = urllib.request.Request(url, headers=self.headers)
-            with urllib.request.urlopen(req, timeout=1.8) as response:
-                resolved_url = response.geturl()
+            req = urllib.request.Request(target_fetch_url, headers=self.headers)
+            with urllib.request.urlopen(req, timeout=4.0) as response:
+                final_url = response.geturl() or target_fetch_url
+                if "validatecaptcha" not in final_url.lower() and "/ap/signin" not in final_url.lower():
+                    resolved_url = final_url
                 html = response.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
 
-        # Extract ASIN from resolved URL if short link was passed
+        # Re-parse resolved URL if the HTML fetch discovered a fuller product URL
         resolved_asin = self.extract_asin(resolved_url)
-        if resolved_asin:
+        if resolved_asin and not asin:
             asin = resolved_asin
+        if is_generic_product_title(clean_title):
+            res_title, res_brand = parse_clean_title_from_url(resolved_url, fallback_title="Amazon Product")
+            if not is_generic_product_title(res_title):
+                clean_title = res_title
+            if res_brand and res_brand != "Verified Brand":
+                found_brand = res_brand
+            elif asin and asin in ASIN_PRODUCT_CATALOG:
+                clean_title, found_brand, _ = ASIN_PRODUCT_CATALOG[asin]
+
+        if html and self._is_bot_check_page(html):
+            bot_blocked = True
+            html = None
 
         if html:
             soup = BeautifulSoup(html, "html.parser")
@@ -116,10 +201,12 @@ class AmazonExtractor(BaseProductExtractor):
                 if len(t_clean) > 5 and "Robot Check" not in t_clean:
                     clean_title = t_clean
 
-            # Extract brand
+            # Extract brand (never overwrite with an empty string)
             brand_el = soup.find(id="bylineInfo")
             if brand_el:
-                found_brand = brand_el.get_text(strip=True).replace("Brand:", "").replace("Visit the", "").replace("Store", "").strip()
+                candidate_brand = brand_el.get_text(strip=True).replace("Brand:", "").replace("Visit the", "").replace("Store", "").strip()
+                if candidate_brand:
+                    found_brand = candidate_brand
 
             # Extract real high-resolution product image
             product_image = self._extract_amazon_image(soup, html)
@@ -204,10 +291,47 @@ class AmazonExtractor(BaseProductExtractor):
         # Ensure fallback image is category-matched if Amazon blocked image
         product_image = resolve_product_image(clean_title, resolved_url, product_image)
 
-        status_msg = f"Live reviews extracted directly from Amazon India: {len(extracted_reviews)} customer reviews verified and loaded." if extracted_reviews else f"Product details identified from Amazon link: {clean_title}"
+        # If Amazon blocked the cloud server AND the URL gave no real product title, report transparently
+        if not extracted_reviews and is_generic_product_title(clean_title):
+            if is_short_link:
+                msg = (
+                    "Could not expand this Amazon short link from the deployment server "
+                    "(Amazon blocked or timed out the request). Please paste the full "
+                    "amazon.in/<product-name>/dp/<ASIN> link or upload a CSV of reviews."
+                )
+            else:
+                msg = (
+                    "Amazon blocked automated access to this product listing from the server. "
+                    "Please paste the full amazon.in/<product-name>/dp/<ASIN> link or upload a CSV of reviews."
+                )
+            return ExtractedProduct(
+                product_url=url,
+                platform="Amazon India",
+                platform_code="amazon",
+                product_id=asin,
+                product_name=clean_title,
+                brand=found_brand,
+                image_url=product_image,
+                product_rating=None,
+                total_reviews_count=0,
+                reviews=[],
+                extraction_status="anti_bot_restricted",
+                status_message=msg,
+                requires_fallback=True
+            )
+
+        status_msg = (
+            f"Live reviews extracted directly from Amazon India: {len(extracted_reviews)} customer reviews verified and loaded."
+            if extracted_reviews
+            else (
+                f"Product details identified from Amazon link: {clean_title} (live scraping restricted by Amazon bot check)."
+                if bot_blocked or html is None
+                else f"Product details identified from Amazon link: {clean_title}"
+            )
+        )
 
         return ExtractedProduct(
-            product_url=url,
+            product_url=resolved_url,
             platform="Amazon India",
             platform_code="amazon",
             product_id=asin,

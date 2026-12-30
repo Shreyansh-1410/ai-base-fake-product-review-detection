@@ -3,11 +3,20 @@ import json
 import urllib.request
 import urllib.error
 import concurrent.futures
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 from typing import Dict, Any, List, Optional
 from bs4 import BeautifulSoup
 from app.extractors.base import BaseProductExtractor, ExtractedProduct
-from app.extractors.media_resolver import parse_clean_title_from_url, resolve_product_image
+from app.extractors.media_resolver import (
+    is_generic_product_title,
+    parse_clean_title_from_url,
+    resolve_product_image,
+)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 class FlipkartExtractor(BaseProductExtractor):
     def __init__(self):
@@ -134,34 +143,68 @@ class FlipkartExtractor(BaseProductExtractor):
                     pass
         return info
 
+    def _resolve_redirect_url(self, url: str, timeout: float = 4.0, max_hops: int = 5) -> str:
+        """Follows HTTP 3xx redirects quickly without downloading full HTML."""
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        current_url = url
+        for _ in range(max_hops):
+            next_url = None
+            for method in ("HEAD", "GET"):
+                try:
+                    req = urllib.request.Request(current_url, headers=self.headers, method=method)
+                    with opener.open(req, timeout=timeout) as resp:
+                        return resp.geturl() or current_url
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (301, 302, 303, 307, 308):
+                        location = exc.headers.get("Location")
+                        if location:
+                            next_url = urljoin(current_url, location)
+                            break
+                    if method == "HEAD" and exc.code in (403, 405):
+                        continue
+                    return current_url
+                except Exception:
+                    if method == "HEAD":
+                        continue
+                    return current_url
+            if not next_url or next_url == current_url:
+                break
+            current_url = next_url
+        return current_url
+
     def extract(self, url: str) -> ExtractedProduct:
         resolved_url = url
-        pid = self.extract_product_id(url)
-        clean_title, found_brand = parse_clean_title_from_url(url, fallback_title="Flipkart Product")
-        product_image = resolve_product_image(clean_title, url)
+        is_short_link = ("dl.flipkart.com" in url or "fkrt.it" in url)
+        if is_short_link:
+            resolved_url = self._resolve_redirect_url(url, timeout=4.0)
+
+        pid = self.extract_product_id(resolved_url) or self.extract_product_id(url)
+        clean_title, found_brand = parse_clean_title_from_url(resolved_url, fallback_title="Flipkart Product")
+        product_image = resolve_product_image(clean_title, resolved_url)
         rating_val = 4.2
         seen_texts = set()
         extracted_reviews: List[Dict[str, Any]] = []
 
         # 1. Fetch the exact product URL submitted by the user (handling short links like dl.flipkart.com)
         main_html = None
+        target_fetch_url = resolved_url if resolved_url != url else url
         try:
-            req = urllib.request.Request(url, headers=self.headers)
-            with urllib.request.urlopen(req, timeout=1.8) as response:
-                resolved_url = response.geturl()
+            req = urllib.request.Request(target_fetch_url, headers=self.headers)
+            with urllib.request.urlopen(req, timeout=4.0) as response:
+                resolved_url = response.geturl() or target_fetch_url
                 main_html = response.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
 
         # If original URL was a short link (dl.flipkart.com/s/...), extract PID and title from resolved URL
-        if not pid or "dl.flipkart.com" in url or "fkrt.it" in url:
+        if not pid or is_short_link:
             resolved_pid = self.extract_product_id(resolved_url)
             if resolved_pid:
                 pid = resolved_pid
             res_title, res_brand = parse_clean_title_from_url(resolved_url)
-            if res_title and res_title != "Flipkart Product":
+            if res_title and not is_generic_product_title(res_title):
                 clean_title = res_title
-            if res_brand and res_brand != "Verified Brand":
+            if res_brand and res_brand not in ("Verified Brand", "Verified Flipkart Seller"):
                 found_brand = res_brand
 
         if main_html:

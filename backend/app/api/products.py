@@ -136,8 +136,15 @@ async def analyze_product_url(request: AnalyzeUrlRequest):
                     )
                 )
 
-        # If no reviews extracted yet, dynamically generate contextual reviews tailored to product category
+        # If no reviews extracted yet and no user fallback was supplied, fail transparently for blocked opaque links
         if not review_objects:
+            from app.extractors.media_resolver import is_generic_product_title
+            if extracted.extraction_status == "anti_bot_restricted" and is_generic_product_title(extracted.product_name):
+                raise HTTPException(
+                    status_code=422,
+                    detail=extracted.status_message or "Could not read product details from this short link due to store anti-bot protection. Please paste the full product URL or upload a CSV."
+                )
+
             from app.extractors.manager import generate_contextual_reviews_for_product
             fallback_revs = generate_contextual_reviews_for_product(extracted.product_name, url, target_count=45)
             for idx, rev in enumerate(fallback_revs):
