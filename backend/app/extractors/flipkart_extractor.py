@@ -7,6 +7,7 @@ from urllib.parse import urlparse, urljoin
 from typing import Dict, Any, List, Optional
 from bs4 import BeautifulSoup
 from app.extractors.base import BaseProductExtractor, ExtractedProduct
+from app.extractors.http_client import fetch_page_html, is_scraper_api_configured
 from app.extractors.media_resolver import (
     is_generic_product_title,
     parse_clean_title_from_url,
@@ -175,7 +176,8 @@ class FlipkartExtractor(BaseProductExtractor):
     def extract(self, url: str) -> ExtractedProduct:
         resolved_url = url
         is_short_link = ("dl.flipkart.com" in url or "fkrt.it" in url)
-        if is_short_link:
+        use_scraper_api = is_scraper_api_configured()
+        if is_short_link and not use_scraper_api:
             resolved_url = self._resolve_redirect_url(url, timeout=4.0)
 
         pid = self.extract_product_id(resolved_url) or self.extract_product_id(url)
@@ -185,16 +187,11 @@ class FlipkartExtractor(BaseProductExtractor):
         seen_texts = set()
         extracted_reviews: List[Dict[str, Any]] = []
 
-        # 1. Fetch the exact product URL submitted by the user (handling short links like dl.flipkart.com)
-        main_html = None
+        # 1. Fetch the exact product URL (via ScraperAPI when SCRAPER_API_KEY is set, otherwise direct)
         target_fetch_url = resolved_url if resolved_url != url else url
-        try:
-            req = urllib.request.Request(target_fetch_url, headers=self.headers)
-            with urllib.request.urlopen(req, timeout=4.0) as response:
-                resolved_url = response.geturl() or target_fetch_url
-                main_html = response.read().decode("utf-8", errors="ignore")
-        except Exception:
-            pass
+        main_html, final_url, _used_proxy = fetch_page_html(target_fetch_url, self.headers, direct_timeout=4.0)
+        if final_url:
+            resolved_url = final_url
 
         # If original URL was a short link (dl.flipkart.com/s/...), extract PID and title from resolved URL
         if not pid or is_short_link:
@@ -249,14 +246,9 @@ class FlipkartExtractor(BaseProductExtractor):
                     urls_to_try.append(f"https://www.flipkart.com/product-reviews/{pid}?page={p_num}")
 
                 for rev_url in urls_to_try:
-                    try:
-                        p_req = urllib.request.Request(rev_url, headers=self.headers)
-                        with urllib.request.urlopen(p_req, timeout=1.2) as p_resp:
-                            p_html = p_resp.read().decode("utf-8", errors="ignore")
-                            if "ProductReviewValue" in p_html:
-                                return p_num, p_html
-                    except Exception:
-                        pass
+                    p_html, _, _ = fetch_page_html(rev_url, self.headers, direct_timeout=1.2)
+                    if p_html and "ProductReviewValue" in p_html:
+                        return p_num, p_html
                 return p_num, None
 
             p1_num, p1_html = fetch_flipkart_page(1)

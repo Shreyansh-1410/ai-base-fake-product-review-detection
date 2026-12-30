@@ -1,5 +1,6 @@
+import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from app.extractors.media_resolver import (
     is_generic_product_title,
     parse_clean_title_from_url,
@@ -7,6 +8,7 @@ from app.extractors.media_resolver import (
 )
 from app.extractors.flipkart_extractor import FlipkartExtractor
 from app.extractors.amazon_extractor import AmazonExtractor
+from app.extractors.http_client import build_scraper_api_url, fetch_page_html, is_scraper_api_configured
 from app.extractors.manager import ExtractionManager
 
 
@@ -92,6 +94,40 @@ class TestShortLinkAndBrandExtractor(unittest.TestCase):
         self.assertTrue(self.amz_extractor._is_bot_check_page("<html><title>Robot Check</title></html>"))
         self.assertTrue(self.amz_extractor._is_bot_check_page("Enter the characters you see below"))
         self.assertFalse(self.amz_extractor._is_bot_check_page("<h1 id='productTitle'>Sony Headphones</h1>"))
+
+    def test_scraper_api_url_builder_and_header_resolution(self):
+        built = build_scraper_api_url("https://amzn.in/d/abc1234", "dummy_test_key", "in")
+        self.assertTrue(built.startswith("https://api.scraperapi.com/?"))
+        self.assertIn("api_key=dummy_test_key", built)
+        self.assertIn("country_code=in", built)
+        self.assertIn("url=https%3A%2F%2Famzn.in%2Fd%2Fabc1234", built)
+
+        fake_resp = MagicMock()
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.headers = {"sa-final-url": "https://www.amazon.in/Apple-iPhone-15-128-GB/dp/B0CHX1W1XY"}
+        fake_resp.read.return_value = b"<html><h1 id='productTitle'>Apple iPhone 15 (128 GB) - Black</h1></html>"
+
+        with patch.dict(os.environ, {"SCRAPER_API_KEY": "dummy_test_key"}), \
+             patch("urllib.request.urlopen", return_value=fake_resp) as mock_open:
+            self.assertTrue(is_scraper_api_configured())
+            html, final_url, used_proxy = fetch_page_html("https://amzn.in/d/abc1234", {})
+            self.assertTrue(used_proxy)
+            self.assertEqual(final_url, "https://www.amazon.in/Apple-iPhone-15-128-GB/dp/B0CHX1W1XY")
+            self.assertIn("Apple iPhone 15", html)
+            called_url = mock_open.call_args[0][0].full_url
+            self.assertTrue(called_url.startswith("https://api.scraperapi.com/?"))
+
+    def test_amazon_extractor_with_scraper_api_short_link(self):
+        fake_html = "<html><h1 id='productTitle'>Sony WH-1000XM4 Headphones</h1><span id='bylineInfo'>Brand: Sony</span></html>"
+        resolved = "https://www.amazon.in/Sony-WH-1000XM4/dp/B08P12D1ZX"
+        with patch.dict(os.environ, {"SCRAPER_API_KEY": "dummy_test_key"}), \
+             patch("app.extractors.amazon_extractor.fetch_page_html", return_value=(fake_html, resolved, True)):
+            result = self.amz_extractor.extract("https://amzn.in/d/abc1234")
+        self.assertEqual(result.product_id, "B08P12D1ZX")
+        self.assertEqual(result.product_name, "Sony WH-1000XM4 Headphones")
+        self.assertEqual(result.brand, "Sony")
+        self.assertEqual(result.product_url, resolved)
+        self.assertEqual(result.extraction_status, "success")
 
 
 if __name__ == "__main__":

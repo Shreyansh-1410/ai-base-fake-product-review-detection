@@ -60,12 +60,14 @@ app.include_router(products_router)
 @app.get("/health")
 async def health_check():
     from app.database import db
+    from app.extractors.http_client import is_scraper_api_configured
     return {
         "status": "healthy",
         "system": settings.PROJECT_NAME,
         "version": settings.VERSION,
         "database": "live_mongodb" if not db.is_mock else "resilient_in_memory_mock",
-        "models_loaded": True
+        "models_loaded": True,
+        "scraper_api_configured": is_scraper_api_configured()
     }
 
 # Static frontend mount if built

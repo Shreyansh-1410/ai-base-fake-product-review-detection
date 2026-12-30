@@ -6,6 +6,7 @@ from urllib.parse import urlparse, urljoin
 from typing import Dict, Any, List, Optional
 from bs4 import BeautifulSoup
 from app.extractors.base import BaseProductExtractor, ExtractedProduct
+from app.extractors.http_client import fetch_page_html, is_scraper_api_configured
 from app.extractors.media_resolver import (
     ASIN_PRODUCT_CATALOG,
     is_generic_product_title,
@@ -142,8 +143,10 @@ class AmazonExtractor(BaseProductExtractor):
         netloc = urlparse(url).netloc.lower()
         is_short_link = ("amzn.to" in netloc or "amzn.in" in netloc)
 
-        # 1. Resolve short links first via lightweight redirect-only request
-        if is_short_link:
+        # 1. Resolve short links first via lightweight redirect-only request when ScraperAPI is not set
+        # (ScraperAPI follows redirects server-side and returns the final URL via sa-final-url.)
+        use_scraper_api = is_scraper_api_configured()
+        if is_short_link and not use_scraper_api:
             resolved_url = self._resolve_redirect_url(url, timeout=4.0)
 
         asin = self.extract_asin(resolved_url) or self.extract_asin(url)
@@ -157,18 +160,11 @@ class AmazonExtractor(BaseProductExtractor):
         extracted_reviews: List[Dict[str, Any]] = []
         bot_blocked = False
 
-        # 2. Fetch live page HTML with enough timeout for cross-region cloud requests
-        html = None
+        # 2. Fetch live page HTML (via ScraperAPI when SCRAPER_API_KEY is set, otherwise direct)
         target_fetch_url = resolved_url if resolved_url != url else url
-        try:
-            req = urllib.request.Request(target_fetch_url, headers=self.headers)
-            with urllib.request.urlopen(req, timeout=4.0) as response:
-                final_url = response.geturl() or target_fetch_url
-                if "validatecaptcha" not in final_url.lower() and "/ap/signin" not in final_url.lower():
-                    resolved_url = final_url
-                html = response.read().decode("utf-8", errors="ignore")
-        except Exception:
-            pass
+        html, final_url, _used_proxy = fetch_page_html(target_fetch_url, self.headers, direct_timeout=4.0)
+        if final_url and "validatecaptcha" not in final_url.lower() and "/ap/signin" not in final_url.lower():
+            resolved_url = final_url
 
         # Re-parse resolved URL if the HTML fetch discovered a fuller product URL
         resolved_asin = self.extract_asin(resolved_url)

@@ -54,6 +54,11 @@ class Settings(BaseModel):
     # MongoDB Configuration
     MONGODB_URI: str = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
     DATABASE_NAME: str = "reviewguard_ai"
+
+    # Optional ScraperAPI Configuration (for reliable cloud scraping on Vercel/Render)
+    SCRAPER_API_KEY: str = os.getenv("SCRAPER_API_KEY", "").strip()
+    SCRAPER_API_COUNTRY: str = os.getenv("SCRAPER_API_COUNTRY", "in").strip() or "in"
+    SCRAPER_API_TIMEOUT: float = float(os.getenv("SCRAPER_API_TIMEOUT", "18.0"))
     
     # Model & Calibration Thresholds
     UNCERTAINTY_LOWER: float = 0.42
