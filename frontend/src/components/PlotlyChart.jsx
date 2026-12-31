@@ -1,5 +1,6 @@
-import React from 'react';
-import Plot from 'react-plotly.js';
+import React, { Suspense, lazy } from 'react';
+
+const Plot = lazy(() => import('react-plotly.js'));
 
 export default function PlotlyChart({ data, layout, config, style, className }) {
   const defaultLayout = {
@@ -35,13 +36,21 @@ export default function PlotlyChart({ data, layout, config, style, className }) 
 
   return (
     <div className={`w-full overflow-hidden ${className || ''}`}>
-      <Plot
-        data={data}
-        layout={defaultLayout}
-        config={defaultConfig}
-        style={{ width: '100%', height: '100%', ...style }}
-        useResizeHandler
-      />
+      <Suspense
+        fallback={
+          <div className="w-full h-full min-h-[220px] flex items-center justify-center text-xs text-slate-400">
+            Loading chart...
+          </div>
+        }
+      >
+        <Plot
+          data={data}
+          layout={defaultLayout}
+          config={defaultConfig}
+          style={{ width: '100%', height: '100%', ...style }}
+          useResizeHandler
+        />
+      </Suspense>
     </div>
   );
 }

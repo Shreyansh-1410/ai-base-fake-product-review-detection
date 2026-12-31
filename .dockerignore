@@ -1,7 +1,12 @@
 node_modules
 frontend/node_modules
+frontend/src
+backend/tests
 .git
+.github
 .gitignore
+.env
+.env.*
 __pycache__
 *.pyc
 *.pyo

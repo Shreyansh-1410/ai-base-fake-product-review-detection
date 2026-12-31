@@ -4,6 +4,8 @@ services:
     runtime: python
     buildCommand: "pip install -r requirements.txt"
     startCommand: "python backend/run_server.py"
+    healthCheckPath: /api/health
+    autoDeploy: true
     plan: free
     region: oregon
     envVars:

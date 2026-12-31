@@ -14,9 +14,11 @@ class ReviewAuthenticityPredictor:
         self.tfidf = None
         self.models = {}
         self.default_model_name = "Logistic Regression"
+        self._load_attempted = False
         self._load_artifacts()
 
     def _load_artifacts(self):
+        self._load_attempted = True
         # Look in multiple candidate locations to support both local and serverless / monorepo deployments
         candidate_dirs = [
             self.artifacts_dir,
@@ -60,7 +62,7 @@ class ReviewAuthenticityPredictor:
                     print(f"Warning: Could not load {name} model from {path}: {e}")
 
     def extract_features(self, texts: List[str]):
-        if self.tfidf is None:
+        if self.tfidf is None and not self._load_attempted:
             self._load_artifacts()
         ling_df = extract_linguistic_features(texts)
         if self.tfidf is not None:

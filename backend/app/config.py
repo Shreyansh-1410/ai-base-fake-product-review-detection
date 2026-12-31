@@ -2,9 +2,16 @@ import os
 from pathlib import Path
 from pydantic import BaseModel
 
-import os
-from pathlib import Path
-from pydantic import BaseModel
+
+def _parse_float_env(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
 
 APP_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = APP_DIR.parent
@@ -58,7 +65,7 @@ class Settings(BaseModel):
     # Optional ScraperAPI Configuration (for reliable cloud scraping on Vercel/Render)
     SCRAPER_API_KEY: str = os.getenv("SCRAPER_API_KEY", "").strip()
     SCRAPER_API_COUNTRY: str = os.getenv("SCRAPER_API_COUNTRY", "in").strip() or "in"
-    SCRAPER_API_TIMEOUT: float = float(os.getenv("SCRAPER_API_TIMEOUT", "18.0"))
+    SCRAPER_API_TIMEOUT: float = _parse_float_env("SCRAPER_API_TIMEOUT", 18.0)
     
     # Model & Calibration Thresholds
     UNCERTAINTY_LOWER: float = 0.42

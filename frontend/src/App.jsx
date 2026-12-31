@@ -1,17 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import DemoModal from './components/DemoModal';
 import HomePage from './pages/HomePage';
-import AnalysisPage from './pages/AnalysisPage';
-import DashboardPage from './pages/DashboardPage';
-import ReviewsPage from './pages/ReviewsPage';
-import AboutPage from './pages/AboutPage';
-import HistoryPage from './pages/HistoryPage';
-import SuspiciousPositivesPage from './pages/SuspiciousPositivesPage';
-import ContradictionsPage from './pages/ContradictionsPage';
-import ModelPerformancePage from './pages/ModelPerformancePage';
 import { reviewApi } from './services/api';
+
+// Code-split secondary views so the initial homepage loads fast without Plotly.js
+const AnalysisPage = lazy(() => import('./pages/AnalysisPage'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const ReviewsPage = lazy(() => import('./pages/ReviewsPage'));
+const AboutPage = lazy(() => import('./pages/AboutPage'));
+const HistoryPage = lazy(() => import('./pages/HistoryPage'));
+const SuspiciousPositivesPage = lazy(() => import('./pages/SuspiciousPositivesPage'));
+const ContradictionsPage = lazy(() => import('./pages/ContradictionsPage'));
+const ModelPerformancePage = lazy(() => import('./pages/ModelPerformancePage'));
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('home');
@@ -81,69 +83,77 @@ export default function App() {
 
         {/* Main Workspace Area */}
         <main className="flex-1 p-6 lg:p-8 overflow-y-auto max-h-[calc(100vh-65px)]">
-          {/* Page 1: Home Page (Product URL Input) */}
-          {activeTab === 'home' && (
-            <HomePage
-              onStartAnalysis={handleAnalysisComplete}
-              onNavigate={setActiveTab}
-              onOpenDemo={() => setIsDemoModalOpen(true)}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="max-w-5xl mx-auto py-16 text-center text-sm text-slate-500">
+                Loading view...
+              </div>
+            }
+          >
+            {/* Page 1: Home Page (Product URL Input) */}
+            {activeTab === 'home' && (
+              <HomePage
+                onStartAnalysis={handleAnalysisComplete}
+                onNavigate={setActiveTab}
+                onOpenDemo={() => setIsDemoModalOpen(true)}
+              />
+            )}
 
-          {/* Page 2: Analysis Page (Product Information & Progress) */}
-          {activeTab === 'analysis' && (
-            <AnalysisPage
-              analysis={currentAnalysis}
-              onAnalysisComplete={handleAnalysisComplete}
-              onNavigate={setActiveTab}
-            />
-          )}
+            {/* Page 2: Analysis Page (Product Information & Progress) */}
+            {activeTab === 'analysis' && (
+              <AnalysisPage
+                analysis={currentAnalysis}
+                onAnalysisComplete={handleAnalysisComplete}
+                onNavigate={setActiveTab}
+              />
+            )}
 
-          {/* Page 3: Dashboard (Overall Review Analysis & Trust Score) */}
-          {activeTab === 'dashboard' && (
-            <DashboardPage
-              analysis={currentAnalysis}
-              onNavigate={setActiveTab}
-            />
-          )}
+            {/* Page 3: Dashboard (Overall Review Analysis & Trust Score) */}
+            {activeTab === 'dashboard' && (
+              <DashboardPage
+                analysis={currentAnalysis}
+                onNavigate={setActiveTab}
+              />
+            )}
 
-          {/* Page 4: Detailed Reviews (Individual Review Classifications) */}
-          {activeTab === 'reviews' && (
-            <ReviewsPage
-              analysis={currentAnalysis}
-            />
-          )}
+            {/* Page 4: Detailed Reviews (Individual Review Classifications) */}
+            {activeTab === 'reviews' && (
+              <ReviewsPage
+                analysis={currentAnalysis}
+              />
+            )}
 
-          {/* Page 5: About Page (Project Information & Working Methodology) */}
-          {activeTab === 'about' && (
-            <AboutPage />
-          )}
+            {/* Page 5: About Page (Project Information & Working Methodology) */}
+            {activeTab === 'about' && (
+              <AboutPage />
+            )}
 
-          {/* Analysis History Page (Saved Reports from SQLite) */}
-          {activeTab === 'history' && (
-            <HistoryPage
-              onSelectAnalysis={setCurrentAnalysis}
-              onNavigate={setActiveTab}
-            />
-          )}
+            {/* Analysis History Page (Saved Reports from SQLite) */}
+            {activeTab === 'history' && (
+              <HistoryPage
+                onSelectAnalysis={setCurrentAnalysis}
+                onNavigate={setActiveTab}
+              />
+            )}
 
-          {/* Specialized Modules */}
-          {activeTab === 'suspicious-positives' && (
-            <SuspiciousPositivesPage
-              analysis={currentAnalysis}
-              onNavigate={setActiveTab}
-            />
-          )}
+            {/* Specialized Modules */}
+            {activeTab === 'suspicious-positives' && (
+              <SuspiciousPositivesPage
+                analysis={currentAnalysis}
+                onNavigate={setActiveTab}
+              />
+            )}
 
-          {activeTab === 'contradictions' && (
-            <ContradictionsPage
-              analysis={currentAnalysis}
-            />
-          )}
+            {activeTab === 'contradictions' && (
+              <ContradictionsPage
+                analysis={currentAnalysis}
+              />
+            )}
 
-          {activeTab === 'models' && (
-            <ModelPerformancePage />
-          )}
+            {activeTab === 'models' && (
+              <ModelPerformancePage />
+            )}
+          </Suspense>
         </main>
       </div>
 

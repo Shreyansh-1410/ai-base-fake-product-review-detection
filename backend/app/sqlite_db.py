@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import sqlite3
 import json
 import logging
@@ -32,10 +33,17 @@ def get_db_path() -> str:
 
 DB_PATH = get_db_path()
 
+@contextmanager
 def get_connection():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def init_db():
     """Initializes the SQLite schema for persistent analysis reports."""

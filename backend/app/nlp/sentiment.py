@@ -1,8 +1,4 @@
-import os
-from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
-import nltk
-from nltk.sentiment.vader import SentimentIntensityAnalyzer
+from typing import Dict, Any, Optional
 
 # Fast, zero-network sentiment analyzer for serverless and container deployments
 class SentimentAnalyzer:
@@ -39,7 +35,7 @@ class SentimentAnalyzer:
         self.neg_words = {
             "bad", "poor", "terrible", "worst", "hate", "awful", "broken", "fake", "counterfeit",
             "drains", "drain", "dead", "lag", "loose", "rattle", "creak", "muffled", "bleeding",
-            "flicker", "disappointed", "defective", "waste", "useless", "scam", "cheat", "cheat",
+            "flicker", "disappointed", "defective", "waste", "useless", "scam", "cheat",
             "heating", "overheat", "overheating", "stopped", "stopped working", "garbage", "trash"
         }
 

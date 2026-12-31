@@ -1,10 +1,6 @@
 import re
-import string
-import numpy as np
 import pandas as pd
-from typing import List, Dict, Any, Tuple
-import nltk
-from nltk.corpus import stopwords
+from typing import List
 
 # Pre-defined complete English stopwords set (eliminates network downloads on serverless)
 STOP_WORDS = {

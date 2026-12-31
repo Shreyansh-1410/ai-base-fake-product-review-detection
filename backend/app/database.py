@@ -1,9 +1,20 @@
+import os
 import logging
 from pymongo import MongoClient
 import mongomock
 from app.config import settings
 
 logger = logging.getLogger("reviewguard.database")
+
+
+def _should_use_mock_directly() -> bool:
+    uri = (settings.MONGODB_URI or "").strip().lower()
+    if not uri:
+        return True
+    is_cloud = any(os.getenv(k) for k in ("VERCEL", "RENDER", "AWS_LAMBDA_FUNCTION_NAME"))
+    is_localhost = "localhost" in uri or "127.0.0.1" in uri
+    return is_cloud and is_localhost
+
 
 class Database:
     def __init__(self):
@@ -13,6 +24,13 @@ class Database:
         self._init_connection()
 
     def _init_connection(self):
+        if _should_use_mock_directly():
+            logger.info("No remote MONGODB_URI configured in cloud environment; using in-memory mongomock.")
+            self.client = mongomock.MongoClient()
+            self.db = self.client[settings.DATABASE_NAME]
+            self.is_mock = True
+            return
+
         try:
             # Attempt to connect to real MongoDB with short timeout
             real_client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=1500)
